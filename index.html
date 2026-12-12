@@ -155,6 +155,16 @@ nav button.on{color:var(--ink);font-weight:600}
 .feelpick button{min-height:64px;border-radius:18px;background:var(--card2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:0}
 .feelpick button.on{background:var(--inv);color:var(--invink)}
 .feelpick svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.6}
+main .calm{margin:56px 0 0}
+.big.hero{font-size:132px;line-height:.82;letter-spacing:-.075em}
+.big.hero small{font-size:30px;letter-spacing:-.03em;font-weight:400;margin-left:4px}
+.calmtxt{font-size:27px;line-height:1.15;letter-spacing:-.035em;margin:26px 0 44px}
+.streak{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;margin-bottom:40px}
+.streak i{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;margin:0 auto 8px;background:var(--card2)}
+.streak i.t{outline:1.5px solid var(--ink);outline-offset:3px}
+.streak svg{width:17px;height:17px;fill:none;stroke:var(--bg);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.streak span{font-size:12px;color:var(--mute)}.streak span.now{color:var(--ink);font-weight:600}
+.linkbtn{background:none;padding:0 4px;min-height:44px;color:var(--mute);text-decoration:underline;text-underline-offset:3px;font-weight:400;font-size:15px}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 @keyframes sheet{from{transform:translateY(100%)}to{transform:none}}
@@ -170,6 +180,12 @@ button:active{transform:scale(.96)}
 #app.anim>*:nth-child(2){animation-delay:.04s}#app.anim>*:nth-child(3){animation-delay:.08s}#app.anim>*:nth-child(4){animation-delay:.12s}
 #app.anim>*:nth-child(5){animation-delay:.16s}#app.anim>*:nth-child(6){animation-delay:.2s}#app.anim>*:nth-child(n+7){animation-delay:.24s}
 #app.anim .ring .rd{animation:dotin .35s var(--ease) both;animation-delay:calc(.25s + var(--i) * 18ms);transform-box:fill-box;transform-origin:center}
+#app.anim .streak i{animation:pop .5s var(--ease) both;animation-delay:calc(.25s + var(--i) * 55ms)}
+#app.anim .streak svg path{stroke-dasharray:24;animation:check .45s var(--ease) both;animation-delay:calc(.55s + var(--i) * 55ms)}
+@keyframes check{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
+#app.anim .streak i.t{animation:pop .5s var(--ease) both,ring 1.6s var(--ease) 1.1s 2}
+@keyframes ring{0%{outline-offset:3px;outline-color:var(--ink)}100%{outline-offset:10px;outline-color:transparent}}
+#app.anim .calmtxt{animation-delay:.12s}
 #app.anim .bars div{animation:grow .6s var(--ease) both;transform-origin:bottom;animation-delay:calc(.2s + var(--i) * 30ms)}
 #app.anim .chart path{stroke-dasharray:2000;animation:draw 1.2s var(--ease) both}
 @keyframes draw{from{stroke-dashoffset:2000}to{stroke-dashoffset:0}}
@@ -426,8 +442,33 @@ function nextCard(t, v, sg){
     <ul class="list">${lines.map(([a,b]) => `<li><span>${esc(a)}</span><span>${esc(b)}</span></li>`).join('')}</ul>
     <button class="primary wide" style="margin-top:14px;min-height:52px;font-size:17px" data-start="${t}" data-v="${v || ''}">Clock in</button></div>`;
 }
+function streakStrip(){
+  const mon = monday(new Date()), t = today(), L = ['M','T','W','T','F','S','S'];
+  return `<div class="streak">${L.map((l,i) => { const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i); const k = ymd(d); const s = sessionsOn(k)[0];
+    return `<div style="--i:${i}"><i class="${s ? 'on' : ''} ${k === t ? 't' : ''}" style="${s ? `background:${pil(s.type).c}` : ''}">${s ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : ''}</i><span class="${k === t ? 'now' : ''}">${l}</span></div>` }).join('')}</div>`;
+}
+function viewCalm(sg, mode){
+  const wc = weekCount(), todays = sessionsOn(today());
+  const lbl = deload() ? `Block ${S.cyc.block} · deload` : `Block ${S.cyc.block} · cycle ${S.cyc.n}`;
+  const head = mode === 'rest' ? 'Rest day.' : wc >= 3 && wc === 3 ? 'Week closed.' : 'Done for today.';
+  const sub = mode === 'rest' ? 'You trained yesterday. Recovery is where you grow.'
+    : wc < 3 ? `${3 - wc} more session${3 - wc > 1 ? 's' : ''} closes the week.`
+    : wc === 3 ? 'Rest, or add a bonus if you feel good.' : 'Bonus week. Recover well.';
+  const P = pil(sg.t);
+  return `<div class="top"><div class="k">Your week</div><div class="k">${lbl}</div></div>
+  <div class="calm"><div class="big hero" data-count="${wc}">${wc}<small>${wc > 3 ? ' sessions this week' : ' / 3 this week'}</small></div></div>
+  <p class="calmtxt">${head}<br><span class="mute">${esc(sub)}</span></p>
+  ${streakStrip()}
+  ${todays.length ? `<div class="card"><div class="k">Recover</div>
+    <div class="top" style="margin-top:4px"><div class="num">${S.set.kcal.toLocaleString()}<small> kcal</small></div><div class="num">${S.set.protein}<small> g protein</small></div></div>
+    <p class="sm mute" style="margin:8px 0 0">Big meal in the next 2 hours. Aim for 8 h sleep.</p>
+    <ul class="list">${todays.map(x => `<li><span><span class="dot" style="background:${pil(x.type).c}"></span>${esc(x.title)}</span><span>${Math.round(x.dur / 60)} min${x.nsets ? ' · ' + x.nsets + ' sets' : ''}</span></li>`).join('')}</ul></div>` : ''}
+  <div class="card"><div class="top"><div><div class="k">${mode === 'rest' ? 'If you feel fresh' : 'Next session'}</div><div style="font-weight:500;margin-top:2px"><span class="dot" style="background:${P.c}"></span>${esc(name(sg.t))}</div></div>
+    <button class="linkbtn" data-pick="${sg.t}">Train anyway</button></div></div>`;
+}
 function viewToday(){
   const sg = suggest();
+  if(!pick && !S.active){ const done = sessionsOn(today()).length > 0; if(done || sg.rest) return viewCalm(sg, done ? 'done' : 'rest') }
   const t = pick ? pick.t : sg.t, v = pick ? pick.v : null;
   const last = S.log[0], gap = last ? daysBetween(last.date, today()) : null;
   const alts = sg.pending.filter(x => x !== t);
@@ -937,7 +978,9 @@ function tick(){
   $('#tBar').style.width = (100 * (1 - left / TM.total)) + '%';
 }
 setInterval(tick, 250);
-document.addEventListener('visibilitychange', () => { if(!document.hidden){ tick(); if(S.active && !away) wake() } });
+let lastDay = today();
+document.addEventListener('visibilitychange', () => { if(!document.hidden){ tick(); if(S.active && !away) wake(); if(lastDay !== today()){ lastDay = today(); pick = null; if(!summary && !(S.active && !away)) render() } } });
+setInterval(() => { if(lastDay !== today()){ lastDay = today(); pick = null; if(!summary && !(S.active && !away) && tab === 'today') render() } }, 60000);
 $('#tPlus').onclick = () => { if(TM){ TM.end += 15000; TM.total += 15; TM.fired = false; $('#timer').classList.remove('end'); tick() } };
 $('#tMinus').onclick = () => { if(TM){ TM.end -= 15000; tick() } };
 $('#tSkip').onclick = () => { if(!TM) return; if(TM.i < TM.segs.length - 1) TM.end = Date.now(); else stopTimer(); tick() };
