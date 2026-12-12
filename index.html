@@ -150,12 +150,13 @@ const fresh = () => ({
   set:{ priority:'build', sched:'flex', days:[1,3,5], kcal:2900, protein:115 },
   max:{}, lifts:{}, acc:{}, pull:null,
   run:{ qReps:6, qSpeed:9.5, longMin:60, test:null },
-  cyc:{ n:0, block:1, done:[] },
+  cyc:{ n:1, block:1, done:[] },
   log:[], bw:[], active:null, hiitN:0
 });
 let S;
 try{ S = JSON.parse(store.get()) || fresh() }catch(e){ S = fresh() }
 S = Object.assign(fresh(), S);
+if(S.cyc.n === 0){ S.cyc.n = 1; S.cyc.done = [] }
 const save = () => store.set(JSON.stringify(S));
 try{ navigator.storage?.persist?.() }catch(e){}
 
@@ -212,11 +213,11 @@ const ICON = {
 
 /* ---------- cycle logic ---------- */
 const deload = () => S.cyc.n === 7;
-const cycTypes = () => S.cyc.n === 0 ? ['T1','T2','T3'] : ['A','B','R'];
+const cycTypes = () => ['A','B','R'];
 const variant = t => t === 'A' ? (S.cyc.n % 2 ? 'A1' : 'A2') : t === 'R' ? (S.cyc.n % 2 ? 'Q' : 'L') : t;
 const isLift = t => ['A','B','B2','T1','T2'].includes(t);
 const LABEL = { T1:'Test: squat + bench', T2:'Test: deadlift + press', T3:'Test: 3 km run', A1:'Strength A1', A2:'Strength A2', B:'Bodybuilding', B2:'Bodybuilding B2', Q:'Quality run', L:'Long run', E:'Easy run', H:'HIIT benchmark' };
-const name = (t, v) => LABEL[v || variant(t)] || t;
+const name = (t, v) => { v = v || variant(t); return v === 'Q' && !S.run.test ? 'Quality run: 3 km test' : (LABEL[v] || t) };
 const extras = () => S.set.priority === 'build' ? ['B2','H'] : ['E','H'];
 
 function suggest(){
@@ -238,13 +239,17 @@ function suggest(){
   else if(best.why) reason = `You trained yesterday (${last.title}). A rest day is a good call. If you feel fresh, this is the option that clashes least.`;
   else if(last && gap <= 1 && isLift(last.type) && !isLift(best.t)) reason = 'You lifted yesterday, so today is a run.';
   else if(doneNames.length) reason = `Done this cycle: ${doneNames.join(', ')}. Next up:`;
-  else reason = S.cyc.n === 0 ? 'Testing week. These set your starting weights and run speeds.' : 'New cycle. Start with whichever fits your day — this is the default.';
+  else reason = !Object.keys(S.lifts).length ? 'First session: find your top set on each lift, then the app adds your working sets. Full workout, no separate test day.' : 'New cycle. Start with whichever fits your day — this is the default.';
   return { t:best.t, pending, rest: !!best.why || (last && last.date === today()), reason };
 }
 
 /* ---------- session builders ---------- */
 function heavy(lift, sets, reps){
-  const L = S.lifts[lift] || { next:20 };
+  const pct = lift === 'ohp' ? 0.75 : 0.8;
+  if(!S.lifts[lift]){ const n = Math.max(2, sets - 1);
+    return { id:lift, kind:'test', name:LIFTS[lift], lift, reps, pct, nSets:n, rest:180, tip:TIPS[lift],
+      target:`Work up to a top set of 5, then ${n} × ${reps} back-off`, sets:[{ w:20, r:10, done:false }] } }
+  const L = S.lifts[lift];
   const w = deload() ? r25(L.next * 0.875) : L.next;
   const n = deload() ? 2 : sets;
   return { id:lift, kind:'heavy', name:LIFTS[lift], lift, reps, rest:180, tip:TIPS[lift],
@@ -284,7 +289,8 @@ function build(t, v){
     b.push(acc('flatdb',3,8,12,90), acc('crow',3,10,12,90), acc('sdb',3,8,12,90), acc('bss',2,10,10,90),
       acc('lat',3,12,15,30,'Superset 1'), acc('curl',3,12,12,30,'Superset 1'), acc('push',3,12,12,75,'Superset 1'));
   }
-  if(v === 'Q'){
+  if(v === 'Q' && !S.run.test){ b.push({ id:'runtest', kind:'runtest', name:'3 km time trial', steps:['10 min easy warm-up at 6.5–7 km/h','3 km as fast as you can hold the whole way','5 min walk to cool down'], time:'' }) }
+  else if(v === 'Q'){
     const n = deload() ? 4 : S.run.qReps;
     b.push(runBlock('q','Intervals',[ '10 min easy at 6.5–7 km/h', `${n} × 2 min fast at ${S.run.qSpeed.toFixed(1)} km/h`, '2 min walk between (5–5.5 km/h)', '5 min easy cool-down' ],
       { seq:[['Warm-up, easy',600], ...Array.from({length:n}, (_,i) => [[`Fast ${i+1}/${n} · ${S.run.qSpeed.toFixed(1)} km/h`,120],[`Walk ${i+1}/${n}`,120]]).flat().slice(0,-1), ['Cool-down',300]] }));
@@ -395,15 +401,17 @@ function exHTML(b, i){
   const done = b.sets ? b.sets.every(s => s.done) : b.completed;
   let body = '';
   if(b.kind === 'heavy' || b.kind === 'acc' || b.kind === 'test'){
-    body = b.sets.map((s, j) => `<div class="set"><span class="n">${j+1}</span>
+    body = b.sets.map((s, j) => `<div class="set"><span class="n">${s.bo ? 'W' + (j + 1 - b.sets.filter(x => !x.bo).length) : j+1}</span>
       <div class="unit"><input type="number" inputmode="decimal" step="0.5" value="${esc(s.w)}" data-b="${i}" data-s="${j}" data-f="w" aria-label="Set ${j+1} weight"><i>kg</i></div>
       <span class="x">×</span>
       <div class="unit"><input type="number" inputmode="numeric" step="1" value="${esc(s.r)}" data-b="${i}" data-s="${j}" data-f="r" aria-label="Set ${j+1} reps"><i>reps</i></div>
       <button class="chk ${s.done ? 'on' : ''}" data-chk="${i}" data-s="${j}" aria-label="Set ${j+1} done">${CHECK}</button></div>`).join('');
     if(b.kind === 'test'){
-      const best = Math.max(0, ...b.sets.filter(s => s.done && s.r <= 10).map(s => e1(num(s.w), num(s.r))));
-      body += `<div class="row" style="margin-top:10px;justify-content:space-between"><button data-addset="${i}">Add set</button><span>${best ? `Est. max <b>${kg(r25(best))} kg</b>` : '<span class="mute sm">Tick sets as you go</span>'}</span></div>
-      <p class="tip">Warm up: empty bar × 10, light × 5, medium × 3. Then sets of 5, +5–10 kg each (+2.5–5 on presses), 3 min rest. Stop when you have 1–2 reps left or form slips.</p>`;
+      const best = Math.max(0, ...b.sets.filter(s => s.done && !s.bo && s.r <= 10).map(s => e1(num(s.w), num(s.r))));
+      const hasBo = b.sets.some(s => s.bo);
+      body += `<div class="row" style="margin-top:10px;justify-content:space-between">${hasBo ? '' : `<button data-addset="${i}">Add set</button>`}<span>${best ? `Est. max <b>${kg(r25(best))} kg</b>` : '<span class="mute sm">Tick sets as you go</span>'}</span></div>
+      ${b.nSets && best && !hasBo ? `<button class="wide primary" style="margin-top:10px" data-backoff="${i}">Done testing → add ${b.nSets} × ${b.reps} at ${kg(r25(best * b.pct))} kg</button>` : ''}
+      ${hasBo ? '' : `<p class="tip">Warm up: empty bar × 10, light × 5, medium × 3 (1–2 min rest, skip the timer). Then sets of 5, +5–10 kg each (+2.5–5 on presses), 3 min rest. Stop when you have 1–2 reps left or form slips.</p>`}`;
     }
   }
   if(b.kind === 'run' || b.kind === 'runtest' || b.kind === 'hiit'){
@@ -475,7 +483,7 @@ function finish(){
         if(S.acc[b.id].hit && !dl) out.push(`${b.name}: hit the top of the range, +2.5 kg next time`) }
     }
     if(b.kind === 'test'){
-      const best = Math.max(0, ...b.sets.filter(s => s.done && num(s.r) <= 10).map(s => e1(num(s.w), num(s.r))));
+      const best = Math.max(0, ...b.sets.filter(s => s.done && !s.bo && num(s.r) <= 10).map(s => e1(num(s.w), num(s.r))));
       if(best){ S.max[b.lift] = r25(best); const pct = b.lift === 'ohp' ? 0.75 : 0.8;
         S.lifts[b.lift] = { next:r25(best * pct), fails:0 }; out.push(`${b.name}: est. max ${kg(r25(best))} kg → working weight ${kg(S.lifts[b.lift].next)} kg`) }
     }
@@ -543,7 +551,7 @@ function viewHistory(){
 function liftSeries(lift){
   const pts = [];
   for(const s of [...S.log].reverse()){
-    const vals = s.blocks.filter(b => b.kind === 'heavy' && b.lift === lift).flatMap(b => b.sets.filter(x => x.done).map(x => num(x.w) || 0));
+    const vals = s.blocks.filter(b => (b.kind === 'heavy' || b.kind === 'test') && b.lift === lift).flatMap(b => b.sets.filter(x => x.done && (b.kind === 'heavy' || x.bo)).map(x => num(x.w) || 0));
     if(vals.length) pts.push({ x:s.date, y:Math.max(...vals) });
   }
   return pts;
@@ -715,7 +723,7 @@ function viewSettings(){
     <div class="grid2">${Object.keys(LIFTS).map(l => `<div><label for="w_${l}">${LIFTS[l]}</label><div class="unit"><input id="w_${l}" type="number" inputmode="decimal" step="2.5" value="${S.lifts[l] ? S.lifts[l].next : ''}" data-lift="${l}"><i>kg</i></div></div>`).join('')}</div>
     <div class="grid2" style="margin-top:10px"><div><label for="qs">Interval speed</label><div class="unit"><input id="qs" type="number" inputmode="decimal" step="0.1" value="${S.run.qSpeed}" data-run="qSpeed"><i>km/h</i></div></div>
     <div><label for="lm">Long run</label><div class="unit"><input id="lm" type="number" inputmode="numeric" step="5" value="${S.run.longMin}" data-run="longMin"><i>min</i></div></div></div></div>
-  <div class="card"><h3>Cycle</h3><p class="sm mute">Skip the current session, or retest your maxes (starts a testing cycle; weights carry on until then).</p>
+  <div class="card"><h3>Cycle</h3><p class="sm mute">Retest: your next strength sessions start with test sets before the working sets. Next cycle: skip what's left of this one.</p>
     <div class="grid2"><button data-act="retest">Retest maxes</button><button data-act="skipcycle">Start next cycle</button></div></div>
   <div class="card"><h3>Backup</h3><p class="sm mute">Your data lives on this phone only. Copy a backup now and then and keep it in Notes.</p>
     <div class="grid2"><button data-act="export">Copy backup</button><button data-act="import">Restore backup</button></div></div>
@@ -802,6 +810,10 @@ app.addEventListener('click', e => {
     if(s.done && b.rest) startTimer([[`Rest · ${b.name}`, b.rest]]);
     rerenderKeep(); return;
   }
+  if(d.backoff != null){ const b = S.active.blocks[+d.backoff];
+    const best = Math.max(0, ...b.sets.filter(s => s.done && !s.bo && num(s.r) <= 10).map(s => e1(num(s.w), num(s.r))));
+    const w = r25(best * b.pct); for(let k = 0; k < b.nSets; k++) b.sets.push({ w, r:b.reps, done:false, bo:true });
+    save(); rerenderKeep(); return }
   if(d.addset != null){ const b = S.active.blocks[+d.addset]; const l = b.sets[b.sets.length-1]; const inc = /bench|ohp/.test(b.lift) ? 2.5 : 5;
     b.sets.push({ w:(num(l.w) || 20) + (l.done ? inc : 0), r:5, done:false }); save(); rerenderKeep(); return }
   if(d.done != null){ const b = S.active.blocks[+d.done]; b.completed = !b.completed; save(); rerenderKeep(); return }
@@ -820,7 +832,7 @@ app.addEventListener('click', e => {
     return open ? confirmBox(`${open} exercise${open > 1 ? 's have' : ' has'} unticked sets. Unticked sets count as missed. Finish anyway?`, 'Finish', finish) : finish() }
   if(act === 'discard') return confirmBox('Discard this workout? Nothing from it is saved.', 'Discard', () => { S.active = null; stopTimer(); releaseWake(); save(); render() }, true);
   if(act === 'closesum'){ summary = null; render(); return }
-  if(act === 'retest') return confirmBox('Start a testing cycle now? The current cycle’s progress resets.', 'Start testing', () => { S.cyc.n = 0; S.cyc.done = []; save(); tab = 'today'; render() });
+  if(act === 'retest') return confirmBox('Retest? Your next strength sessions start with test sets, and your next quality run is a 3 km test.', 'Retest', () => { S.lifts = {}; S.run.test = null; save(); tab = 'today'; render() });
   if(act === 'skipcycle') return confirmBox('Mark this cycle done and start the next one?', 'Next cycle', () => { S.cyc.done = []; S.cyc.n = S.cyc.n === 0 ? 1 : S.cyc.n === 7 ? 1 : S.cyc.n + 1; if(S.cyc.n === 1 && !S.cyc.block) S.cyc.block = 1; save(); render() });
   if(act === 'export'){ const txt = JSON.stringify(S); const fin = ok => modal(`<h3>Backup</h3><p class="sm mute">${ok ? 'Copied. Paste it into a note.' : 'Select all and copy this text.'}</p><textarea readonly style="min-height:160px">${esc(txt)}</textarea><button class="wide primary" style="margin-top:10px" data-m="x">Close</button>`) || ($('#mBody').querySelector('[data-m=x]').onclick = closeModal);
     try{ navigator.clipboard.writeText(txt).then(() => fin(true), () => fin(false)) }catch(e){ fin(false) } return }
