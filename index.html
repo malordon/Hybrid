@@ -161,6 +161,7 @@ const fresh = () => ({
 let S;
 try{ S = JSON.parse(store.get()) || fresh() }catch(e){ S = fresh() }
 S = Object.assign(fresh(), S);
+try{ if(!localStorage.getItem('hybrid.reset1')){ S = fresh(); localStorage.setItem('hybrid.reset1', '1'); store.set(JSON.stringify(S)) } }catch(e){}
 if(S.cyc.n === 0){ S.cyc.n = 1; S.cyc.done = [] }
 const save = () => store.set(JSON.stringify(S));
 try{ navigator.storage?.persist?.() }catch(e){}
@@ -315,6 +316,7 @@ function build(t, v){
 
 /* ---------- state for views ---------- */
 let tab = 'today';
+let away = false;
 let summary = null;
 
 /* ---------- views ---------- */
@@ -474,7 +476,7 @@ function viewWorkout(){
   const sets = A.blocks.flatMap(b => b.sets || [{ done:b.completed || !!b.time || !!b.reps || !!b.pulldown }]);
   const pct = Math.round(100 * sets.filter(s => s.done).length / Math.max(1, sets.length));
   const mins = Math.round((Date.now() - A.start) / 60000);
-  return `<div class="wbar" style="--c:${PIL[A.t].c}"><div class="top"><div><div class="sm mute">${PIL[A.t].p} · ${mins} min</div><h3 style="font-size:22px">${esc(A.title)}</h3></div>
+  return `<div class="wbar" style="--c:${PIL[A.t].c}"><div class="top"><button data-act="leave" aria-label="Back to home, keep workout">← Home</button><div style="flex:1"><div class="sm mute">${PIL[A.t].p} · ${mins} min</div><h3 style="font-size:22px">${esc(A.title)}</h3></div>
     <button data-act="finish" class="primary">Finish</button></div><div class="prog"><b style="width:${pct}%"></b></div></div>
     ${A.blocks.map(exHTML).join('')}
     <div class="card"><label for="wn">Session notes</label><textarea id="wn" data-f="snote" placeholder="Sleep, energy, anything off">${esc(A.notes)}</textarea></div>
@@ -803,7 +805,7 @@ function render(){
   const app = $('#app');
   const y = window.scrollY;
   if(summary) app.innerHTML = viewSummary();
-  else if(S.active && tab === 'today') app.innerHTML = viewWorkout();
+  else if(S.active && tab === 'today' && !away) app.innerHTML = viewWorkout();
   else app.innerHTML = { today:viewToday, eat:viewEat, history:viewHistory, progress:viewProgress, settings:viewSettings }[tab]();
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   if(tab === 'progress' && !summary) drawCharts();
@@ -814,14 +816,15 @@ function rerenderKeep(){ const y = window.scrollY; render(); window.scrollTo(0, 
 /* ---------- events ---------- */
 document.querySelector('nav').addEventListener('click', e => {
   const b = e.target.closest('[data-tab]'); if(!b) return;
-  tab = b.dataset.tab; summary = null; render(); window.scrollTo(0, 0);
+  tab = b.dataset.tab; summary = null; away = false; render(); window.scrollTo(0, 0);
 });
 const app = $('#app');
 app.addEventListener('click', e => {
   const el = e.target.closest('button'); if(!el) return;
   audio();
   const d = el.dataset;
-  if(d.start){ startSession(d.start, d.v || null); window.scrollTo(0,0); return }
+  if(d.start){ const go = () => { away = false; startSession(d.start, d.v || null); window.scrollTo(0,0) };
+    return S.active ? confirmBox(`You have ${esc(S.active.title)} in progress. Discard it and start this one?`, 'Discard & start', go, true) : go() }
   if('pick' in d){ pick = d.pick ? { t:d.pick, v:d.pick } : null; if(pick && !['B2','H','E'].includes(pick.t)) pick.v = variant(pick.t); render(); return }
   if(d.chk != null){
     const b = S.active.blocks[+d.chk], s = b.sets[+d.s];
@@ -845,17 +848,21 @@ app.addEventListener('click', e => {
   if(d.seq != null){ startTimer(S.active.blocks[+d.seq].seq); return }
   if(d.shuf){ e.preventDefault(); const k = d.shuf + eatF; eatPick[k] = (eatPick[k] ?? 0) + 1; rerenderKeep(); return }
   if(d.eatf){ eatF = d.eatf; rerenderKeep(); return }
-  if(d.del){ confirmBox('Delete this session? Weights it already changed stay as they are.', 'Delete', () => { S.log = S.log.filter(s => s.id !== d.del); save(); render() }, true); return }
+  if(d.del){ confirmBox('Delete this session? It comes off this cycle too. Weights it already changed stay; edit them in Settings.', 'Delete', () => {
+    const x = S.log.find(s => s.id === d.del);
+    if(x && x.cycN === S.cyc.n && x.block === S.cyc.block) S.cyc.done = S.cyc.done.filter(t => t !== x.type);
+    S.log = S.log.filter(s => s.id !== d.del); save(); render() }, true); return }
   if(d.prio){ S.set.priority = d.prio; save(); render(); return }
   if(d.sched){ S.set.sched = d.sched; save(); render(); return }
   if(d.day != null){ const i = +d.day; S.set.days = S.set.days.includes(i) ? S.set.days.filter(x => x !== i) : [...S.set.days, i].sort(); save(); render(); return }
   const act = d.act;
-  if(act === 'resume'){ wake(); render(); return }
+  if(act === 'resume'){ away = false; wake(); render(); window.scrollTo(0,0); return }
+  if(act === 'leave'){ away = true; render(); window.scrollTo(0,0); return }
   if(act === 'finish'){ const any = S.active.blocks.some(b => (b.sets && b.sets.some(s => s.done)) || b.completed || b.time || b.reps || b.pulldown || b.dist);
     if(!any) return confirmBox('Nothing is ticked yet. Save it anyway?', 'Save', finish);
     const open = S.active.blocks.filter(b => b.sets && b.sets.some(s => !s.done)).length;
     return open ? confirmBox(`${open} exercise${open > 1 ? 's have' : ' has'} unticked sets. Unticked sets count as missed. Finish anyway?`, 'Finish', finish) : finish() }
-  if(act === 'discard') return confirmBox('Discard this workout? Nothing from it is saved.', 'Discard', () => { S.active = null; stopTimer(); releaseWake(); save(); render() }, true);
+  if(act === 'discard') return confirmBox('Discard this workout? Nothing from it is saved.', 'Discard', () => { S.active = null; away = false; stopTimer(); releaseWake(); save(); render() }, true);
   if(act === 'closesum'){ summary = null; render(); return }
   if(act === 'retest') return confirmBox('Retest? Your next strength sessions start with test sets, and your next quality run is a 3 km test.', 'Retest', () => { S.lifts = {}; S.run.test = null; save(); tab = 'today'; render() });
   if(act === 'skipcycle') return confirmBox('Mark this cycle done and start the next one?', 'Next cycle', () => { S.cyc.done = []; S.cyc.n = S.cyc.n === 0 ? 1 : S.cyc.n === 7 ? 1 : S.cyc.n + 1; if(S.cyc.n === 1 && !S.cyc.block) S.cyc.block = 1; save(); render() });
