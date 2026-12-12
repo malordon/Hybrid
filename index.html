@@ -117,6 +117,11 @@ nav button.on{color:var(--ink)}
 .meal ol{margin:8px 0 0;padding-left:20px}.meal li{margin-bottom:4px}
 .macro{font-weight:700;white-space:nowrap}
 .shuf{min-height:36px;padding:0 12px;font-size:14px}
+.ph{margin:16px 0 0;font-size:15px}
+.next{background:var(--soft);border-radius:12px;padding:10px 12px;margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.next button{min-height:36px;padding:0 12px;font-size:14px;background:var(--card)}
+.feel button{min-height:58px;line-height:1.2;background:var(--card);border:1.5px solid var(--line)}
+.feel small{display:block;font-weight:500;color:var(--mute);font-size:13px}
 @media (prefers-reduced-motion:no-preference){.prog b,#timer .bar b{transition:width .3s}}
 </style>
 </head>
@@ -174,6 +179,7 @@ const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isF
 const kg = n => n == null || n === '' ? '' : (+n).toFixed(n % 1 ? 1 : 0);
 const mmss = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s/60)}:${pad(s%60)}` };
 const parseTime = v => { if(!v) return null; const p = String(v).trim().split(':').map(Number); if(p.some(isNaN)) return null; return p.length === 1 ? p[0]*60 : p.length === 2 ? p[0]*60 + p[1] : p[0]*3600 + p[1]*60 + p[2] };
+const phOf = s => s.ph || (s.bo ? 'work' : 'ramp');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
 const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
@@ -239,7 +245,7 @@ function suggest(){
   else if(best.why) reason = `You trained yesterday (${last.title}). A rest day is a good call. If you feel fresh, this is the option that clashes least.`;
   else if(last && gap <= 1 && isLift(last.type) && !isLift(best.t)) reason = 'You lifted yesterday, so today is a run.';
   else if(doneNames.length) reason = `Done this cycle: ${doneNames.join(', ')}. Next up:`;
-  else reason = !Object.keys(S.lifts).length ? 'First session: find your top set on each lift, then the app adds your working sets. Full workout, no separate test day.' : 'New cycle. Start with whichever fits your day — this is the default.';
+  else reason = !Object.keys(S.lifts).length ? 'First session: the app walks you through warm-up, finding today’s heavy set, then your working sets.' : 'New cycle. Start with whichever fits your day — this is the default.';
   return { t:best.t, pending, rest: !!best.why || (last && last.date === today()), reason };
 }
 
@@ -248,7 +254,7 @@ function heavy(lift, sets, reps){
   const pct = lift === 'ohp' ? 0.75 : 0.8;
   if(!S.lifts[lift]){ const n = Math.max(2, sets - 1);
     return { id:lift, kind:'test', name:LIFTS[lift], lift, reps, pct, nSets:n, rest:180, tip:TIPS[lift],
-      target:`Work up to a top set of 5, then ${n} × ${reps} back-off`, sets:[{ w:20, r:10, done:false }] } }
+      target:`Warm-up → find today\u2019s heavy set → ${n} × ${reps}`, base:null, baseIn:'', sets:[] } }
   const L = S.lifts[lift];
   const w = deload() ? r25(L.next * 0.875) : L.next;
   const n = deload() ? 2 : sets;
@@ -398,20 +404,33 @@ function startSession(t, v){
 }
 function exHTML(b, i){
   const c = PIL[S.active.t].c;
-  const done = b.sets ? b.sets.every(s => s.done) : b.completed;
+  const done = b.sets ? b.sets.length > 0 && b.sets.every(s => s.done) : b.completed;
   let body = '';
-  if(b.kind === 'heavy' || b.kind === 'acc' || b.kind === 'test'){
-    body = b.sets.map((s, j) => `<div class="set"><span class="n">${s.bo ? 'W' + (j + 1 - b.sets.filter(x => !x.bo).length) : j+1}</span>
-      <div class="unit"><input type="number" inputmode="decimal" step="0.5" value="${esc(s.w)}" data-b="${i}" data-s="${j}" data-f="w" aria-label="Set ${j+1} weight"><i>kg</i></div>
+  const row = (s, j, label) => `<div class="set"><span class="n">${label}</span>
+      <div class="unit"><input type="number" inputmode="decimal" step="0.5" value="${esc(s.w)}" data-b="${i}" data-s="${j}" data-f="w" aria-label="Set ${label} weight"><i>kg</i></div>
       <span class="x">×</span>
-      <div class="unit"><input type="number" inputmode="numeric" step="1" value="${esc(s.r)}" data-b="${i}" data-s="${j}" data-f="r" aria-label="Set ${j+1} reps"><i>reps</i></div>
-      <button class="chk ${s.done ? 'on' : ''}" data-chk="${i}" data-s="${j}" aria-label="Set ${j+1} done">${CHECK}</button></div>`).join('');
-    if(b.kind === 'test'){
-      const best = Math.max(0, ...b.sets.filter(s => s.done && !s.bo && s.r <= 10).map(s => e1(num(s.w), num(s.r))));
-      const hasBo = b.sets.some(s => s.bo);
-      body += `<div class="row" style="margin-top:10px;justify-content:space-between">${hasBo ? '' : `<button data-addset="${i}">Add set</button>`}<span>${best ? `Est. max <b>${kg(r25(best))} kg</b>` : '<span class="mute sm">Tick sets as you go</span>'}</span></div>
-      ${b.nSets && best && !hasBo ? `<button class="wide primary" style="margin-top:10px" data-backoff="${i}">Done testing → add ${b.nSets} × ${b.reps} at ${kg(r25(best * b.pct))} kg</button>` : ''}
-      ${hasBo ? '' : `<p class="tip">Warm up: empty bar × 10, light × 5, medium × 3 (1–2 min rest, skip the timer). Then sets of 5, +5–10 kg each (+2.5–5 on presses), 3 min rest. Stop when you have 1–2 reps left or form slips.</p>`}`;
+      <div class="unit"><input type="number" inputmode="numeric" step="1" value="${esc(s.r)}" data-b="${i}" data-s="${j}" data-f="r" aria-label="Set ${label} reps"><i>reps</i></div>
+      <button class="chk ${s.done ? 'on' : ''}" data-chk="${i}" data-s="${j}" aria-label="Set ${label} done">${CHECK}</button></div>`;
+  if(b.kind === 'heavy' || b.kind === 'acc') body = b.sets.map((s, j) => row(s, j, j + 1)).join('');
+  if(b.kind === 'test'){
+    if(!b.sets.length){
+      body = `<p style="margin:12px 0 6px"><b>What can you lift for about 10 easy reps?</b></p>
+        <p class="tip" style="margin:0 0 8px">A rough guess is fine. Your warm-up is built from it.</p>
+        <div class="row"><div class="unit" style="flex:1"><input type="number" inputmode="decimal" step="2.5" placeholder="e.g. 60" value="${esc(b.baseIn)}" data-b="${i}" data-f="baseIn" aria-label="Weight for 10 easy reps"><i>kg</i></div><button class="primary" data-base="${i}">Start</button></div>`;
+    } else {
+      const ramp = b.sets.filter(x => phOf(x) === 'ramp'), work = b.sets.filter(x => phOf(x) === 'work');
+      const nx = b.sets.find(x => !x.done);
+      const askFeel = !work.length && ramp.length && ramp.every(x => x.done);
+      const canUndo = (work.length && !work.some(x => x.done)) || (!work.length && ramp.length > 1 && !ramp[ramp.length - 1].done);
+      const lastR = ramp[ramp.length - 1];
+      const next = nx ? `Next: <b>${kg(num(nx.w))} kg × ${esc(nx.r)}</b>` : askFeel ? '<b>How did that set feel?</b>' : '<b>Done ✓</b>';
+      const sec = (ph, title, hint) => { const rows = b.sets.map((x, j) => [x, j]).filter(([x]) => phOf(x) === ph); return rows.length ? `<p class="ph"><b>${title}</b> <span class="mute sm">· ${hint}</span></p>` + rows.map(([x, j], k) => row(x, j, k + 1)).join('') : '' };
+      body = `<div class="next"><span>${next}</span>${canUndo ? `<button data-undo="${i}">Undo</button>` : ''}</div>`
+        + sec('wu', 'Warm-up', 'easy, about 1 min rest')
+        + sec('ramp', 'Find today’s heavy set', 'sets of 5, 2–3 min rest')
+        + (askFeel ? `<p class="sm" style="margin:12px 0 6px">How did <b>${kg(num(lastR.w))} kg × ${esc(lastR.r)}</b> feel?</p>
+            <div class="grid3 feel"><button data-feel="${i}" data-v="easy">Easy<small>3+ reps left</small></button><button data-feel="${i}" data-v="medium">Medium<small>2–3 left</small></button><button data-feel="${i}" data-v="hard">Hard<small>1–2 left</small></button></div>` : '')
+        + sec('work', 'Working sets', '2–3 reps left in the tank, 3 min rest');
     }
   }
   if(b.kind === 'run' || b.kind === 'runtest' || b.kind === 'hiit'){
@@ -431,8 +450,8 @@ function exHTML(b, i){
   }
   if(b.kind === 'pulltest') body = `<div class="grid2"><div><label for="pu${i}">Max pull-ups</label><input id="pu${i}" type="number" inputmode="numeric" value="${esc(b.reps)}" data-b="${i}" data-f="reps"></div>
       <div><label for="pd${i}">or pulldown × 10</label><div class="unit"><input id="pd${i}" type="number" inputmode="decimal" value="${esc(b.pulldown)}" data-b="${i}" data-f="pulldown"><i>kg</i></div></div></div>`;
-  const head = `<div class="top"><h3>${esc(b.name)}${b.grp ? `<span class="tag">${esc(b.grp)}</span>` : ''}</h3>${b.sets ? `<span class="sm mute">${b.sets.filter(s => s.done).length}/${b.sets.length}</span>` : ''}</div>
-    ${b.target ? `<p class="sm" style="margin:2px 0 0">${esc(b.target)}${b.up ? ' · <span class="up">↑ add weight</span>' : ''}${b.rest ? ` · rest ${mmss(b.rest)}` : ''}</p>` : ''}
+  const head = `<div class="top"><h3>${esc(b.name)}${b.grp ? `<span class="tag">${esc(b.grp)}</span>` : ''}</h3>${b.sets && b.sets.length ? `<span class="sm mute">${b.sets.filter(s => s.done).length}/${b.sets.length}</span>` : ''}</div>
+    ${b.target ? `<p class="sm" style="margin:2px 0 0">${esc(b.target)}${b.up ? ' · <span class="up">↑ add weight</span>' : ''}${b.rest && b.kind !== 'test' ? ` · rest ${mmss(b.rest)}` : ''}</p>` : ''}
     ${b.kind === 'acc' && b.sets[0].w === '' ? '<p class="tip">First time: pick a weight where the top of the range leaves 2 reps in the tank.</p>' : ''}
     ${b.tip && b.kind !== 'acc' ? `<p class="tip">${esc(b.tip)}</p>` : b.tip ? `<p class="tip">${esc(b.tip)}</p>` : ''}`;
   return `<div class="ex ${done ? 'done' : ''}" style="--c:${c}">${head}${body}
@@ -483,7 +502,7 @@ function finish(){
         if(S.acc[b.id].hit && !dl) out.push(`${b.name}: hit the top of the range, +2.5 kg next time`) }
     }
     if(b.kind === 'test'){
-      const best = Math.max(0, ...b.sets.filter(s => s.done && !s.bo && num(s.r) <= 10).map(s => e1(num(s.w), num(s.r))));
+      const best = Math.max(0, ...b.sets.filter(s => s.done && phOf(s) === 'ramp' && num(s.r) <= 10).map(s => e1(num(s.w), num(s.r))));
       if(best){ S.max[b.lift] = r25(best); const pct = b.lift === 'ohp' ? 0.75 : 0.8;
         S.lifts[b.lift] = { next:r25(best * pct), fails:0 }; out.push(`${b.name}: est. max ${kg(r25(best))} kg → working weight ${kg(S.lifts[b.lift].next)} kg`) }
     }
@@ -551,7 +570,7 @@ function viewHistory(){
 function liftSeries(lift){
   const pts = [];
   for(const s of [...S.log].reverse()){
-    const vals = s.blocks.filter(b => (b.kind === 'heavy' || b.kind === 'test') && b.lift === lift).flatMap(b => b.sets.filter(x => x.done && (b.kind === 'heavy' || x.bo)).map(x => num(x.w) || 0));
+    const vals = s.blocks.filter(b => (b.kind === 'heavy' || b.kind === 'test') && b.lift === lift).flatMap(b => b.sets.filter(x => x.done && (b.kind === 'heavy' || phOf(x) === 'work')).map(x => num(x.w) || 0));
     if(vals.length) pts.push({ x:s.date, y:Math.max(...vals) });
   }
   return pts;
@@ -807,15 +826,21 @@ app.addEventListener('click', e => {
   if(d.chk != null){
     const b = S.active.blocks[+d.chk], s = b.sets[+d.s];
     s.done = !s.done; save();
-    if(s.done && b.rest) startTimer([[`Rest · ${b.name}`, b.rest]]);
+    const rest = b.kind === 'test' ? { wu:60, ramp:150, work:180 }[phOf(s)] : b.rest;
+    if(s.done && rest) startTimer([[`Rest · ${b.name}`, rest]]);
     rerenderKeep(); return;
   }
-  if(d.backoff != null){ const b = S.active.blocks[+d.backoff];
-    const best = Math.max(0, ...b.sets.filter(s => s.done && !s.bo && num(s.r) <= 10).map(s => e1(num(s.w), num(s.r))));
-    const w = r25(best * b.pct); for(let k = 0; k < b.nSets; k++) b.sets.push({ w, r:b.reps, done:false, bo:true });
+  if(d.base != null){ const b = S.active.blocks[+d.base]; let base = num(b.baseIn); if(!base) return; base = Math.max(20, r25(base));
+    const wu = [[20,10]]; for(const [f, r] of [[0.6,5],[0.8,3]]){ const w = r25(base * f); if(w > wu[wu.length-1][0] && w < base) wu.push([w, r]) }
+    b.base = base; b.sets = [...wu.map(([w, r]) => ({ w, r, done:false, ph:'wu' })), { w:base, r:5, done:false, ph:'ramp' }]; save(); rerenderKeep(); return }
+  if(d.feel != null){ const b = S.active.blocks[+d.feel]; const ramp = b.sets.filter(x => phOf(x) === 'ramp'); const lw = num(ramp[ramp.length-1].w) || 0;
+    const step = /bench|ohp/.test(b.lift) ? [5, 2.5] : [10, 5];
+    if(d.v === 'hard'){ const best = Math.max(0, ...ramp.filter(x => x.done && num(x.r) <= 10).map(x => e1(num(x.w), num(x.r)))); if(!best) return;
+      const w = r25(best * b.pct); for(let k = 0; k < b.nSets; k++) b.sets.push({ w, r:b.reps, done:false, ph:'work' }) }
+    else b.sets.push({ w:lw + (d.v === 'easy' ? step[0] : step[1]), r:5, done:false, ph:'ramp' });
     save(); rerenderKeep(); return }
-  if(d.addset != null){ const b = S.active.blocks[+d.addset]; const l = b.sets[b.sets.length-1]; const inc = /bench|ohp/.test(b.lift) ? 2.5 : 5;
-    b.sets.push({ w:(num(l.w) || 20) + (l.done ? inc : 0), r:5, done:false }); save(); rerenderKeep(); return }
+  if(d.undo != null){ const b = S.active.blocks[+d.undo]; const work = b.sets.filter(x => phOf(x) === 'work');
+    if(work.length) b.sets = b.sets.filter(x => phOf(x) !== 'work'); else b.sets.pop(); save(); rerenderKeep(); return }
   if(d.done != null){ const b = S.active.blocks[+d.done]; b.completed = !b.completed; save(); rerenderKeep(); return }
   if(d.seq != null){ startTimer(S.active.blocks[+d.seq].seq); return }
   if(d.shuf){ e.preventDefault(); const k = d.shuf + eatF; eatPick[k] = (eatPick[k] ?? 0) + 1; rerenderKeep(); return }
@@ -845,6 +870,7 @@ app.addEventListener('input', e => {
   const el = e.target, d = el.dataset;
   if(d.f === 'snote'){ S.active.notes = el.value; save(); return }
   if(d.b != null && S.active){ const b = S.active.blocks[+d.b];
+    if(d.f === 'baseIn'){ b.baseIn = el.value; save(); return }
     if(d.s != null){ b.sets[+d.s][d.f] = el.value === '' ? '' : num(el.value) } else b[d.f] = el.value;
     save();
     if(b.kind === 'run' || b.kind === 'runtest'){ const p = el.closest('.ex').querySelector('p.sm.mute'); if(p) p.textContent = b.kind === 'run' ? pace(b) : (parseTime(b.time) ? `${(3 / (parseTime(b.time) / 3600)).toFixed(1)} km/h → interval speed ${(3 / (parseTime(b.time) / 3600) + 0.5).toFixed(1)} km/h` : 'Interval speed = your test speed + 0.5 km/h') }
